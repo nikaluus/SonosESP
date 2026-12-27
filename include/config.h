@@ -641,6 +641,7 @@
 #define NVS_KEY_SHELF_CLOCK     "shelf_clock"    // Amber: clock in the player shelf (#199)
 #define NVS_KEY_FAV_PINS        "fav_pins"       // Library: pinned favourites, "id<TAB>name" lines; absent = none
 #define NVS_KEY_PLAYS_DIR       "plays_dir"      // System: audio play folder, "id<TAB>name"; absent = off
+#define NVS_KEY_PLAYS_COV       "plays_cov"      // counts up to make the stored tile covers unknown (tile_store.h)
 #define NVS_KEY_ANALYTICS       "stats_on"     // anonymous install counter
 #define NVS_KEY_STATS_RB        "stats_rb"     // rolled-back image already reported (analytics.h)
 #define NVS_KEY_STATS_RBVER     "stats_rbver"  // "<elf sha16>:<version>" of the last OTA install (analytics.h)

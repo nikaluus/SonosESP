@@ -15,8 +15,10 @@
  * A folder's picture is that of the first audio file in it.
  *
  * One row, three tiles in view, swiped left and right; it comes to rest on a
- * whole tile. Rows are read a block at a time as the swipe nears the end, and
- * only the tiles near the view hold a picture.
+ * whole tile. LVGL moves every child on every step of a scroll, so a series of
+ * 200 is not 200 tiles: PL_POOL of them are reused as the row passes, and an
+ * empty box at the far end gives the row its length. Further rows are read by
+ * the art task before the swipe gets there.
  *
  * Browse and play block the LVGL thread, as in the Library: a status is painted
  * first. LVGL thread only.
@@ -29,6 +31,7 @@
 #include "config.h"
 #include "audio_play_title.h"
 #include "tile_covers.h"
+#include "tile_store.h"
 #include <src/misc/cache/instance/lv_image_cache.h>   // not in lvgl.h since 9.6
 
 // ── Geometry, 800x480 design px ─────────────────────────────────────────────
@@ -43,6 +46,9 @@
 #define PL_BLOCK     30        // rows per Browse
 #define PL_MAX       400       // rows in one list
 #define PL_AHEAD     3         // tiles either side of the view that get their picture too
+#define PL_SIDE      6         // tiles either side that exist: how far one flick can go
+#define PL_POOL      (PL_VIEW + 2 * PL_SIDE)
+#define PL_REFILL    15        // rows left past the view when the next block is asked for
 #define PL_BAR_Y     388
 #define PL_BAR_H     80
 #define PL_VOL_STEP  3
@@ -75,16 +81,35 @@ static bool   s_in_series = false;
 static String s_series_xml, s_series_id, s_series_name;
 static int    s_root_first = 0;                // where the series list was left
 
-// A tile and the DIDL behind it. In PSRAM: a long series is ~200 of these.
+// What a tile shows, read once from the DIDL. All in PSRAM: a long series is
+// ~200 of these.
 typedef struct {
-    char*     xml;
-    bool      folder;
-    int       cover;       // tile cover handle; -1 = none, or outside the view
-    lv_obj_t* tile;
-    lv_obj_t* img;         // made when the first picture arrives
+    char* xml;
+    char* title;
+    char* cover;           // what tileCoverWant() takes
+    bool  folder;
 } PlayRow;
 static PlayRow* s_rows  = nullptr;
 static int      s_n     = 0;
+
+// A tile. Row i is always shown by slot i % PL_POOL.
+typedef struct {
+    int       row;         // -1 = hidden
+    int       want;        // cover handle waited for, or -1
+    int       shown;       // cover handle on screen, or -1
+    lv_obj_t* tile;
+    lv_obj_t* place;       // where the picture goes
+    lv_obj_t* letter;      // stands in for it
+    lv_obj_t* img;
+    lv_obj_t* name;
+    lv_obj_t* badge;       // the episode number
+    lv_obj_t* num;
+} Slot;
+static Slot      s_slot[PL_POOL];
+static lv_obj_t* s_end = nullptr;              // the empty box that gives the row its length
+static lv_obj_t* s_msg = nullptr;
+static uint32_t  s_scroll_ms = 0;              // the last step of a scroll
+static uint32_t  s_retry_ms  = 0;
 static int      s_first = 0;                   // leftmost tile in view
 static bool     s_more  = false;               // the folder has rows past s_n
 static bool     s_files = false;               // ...and holds loose files
@@ -125,6 +150,12 @@ void auraPlaysSetFolder(const char* id, const char* name) {
     s_root_first = 0;
     if (s_root_id.length()) wifiPrefs.putString(NVS_KEY_PLAYS_DIR, s_root_id + "\t" + s_root_name);
     else                    wifiPrefs.remove(NVS_KEY_PLAYS_DIR);
+    // Choosing a folder, also the same one again, fetches every cover anew:
+    // the way to see one that was changed on the server.
+    const uint32_t epoch = wifiPrefs.getUInt(NVS_KEY_PLAYS_COV, 0) + 1;
+    wifiPrefs.putUInt(NVS_KEY_PLAYS_COV, epoch);
+    tileStoreOpen(epoch);
+    tileCoversForget();
 }
 
 // ============================================================================
@@ -225,8 +256,8 @@ static void openRoot(void) {
 }
 
 static void tileClick(lv_event_t* e) {
-    const int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (wakeSwallow() || i >= s_n) return;
+    const int i = s_slot[(int)(intptr_t)lv_event_get_user_data(e)].row;
+    if (wakeSwallow() || i < 0 || i >= s_n) return;
     const String xml = s_rows[i].xml;   // a copy: listShow() frees the row
     if (s_rows[i].folder && !s_in_series) {
         s_root_first  = s_first;
@@ -249,41 +280,72 @@ static void backClick(lv_event_t*) {
     else auraOpenLibrary();
 }
 
-static bool inReach(int i) { return i >= s_first - PL_AHEAD && i < s_first + PL_VIEW + PL_AHEAD; }
-
-static void coverWant(int i) {
-    if (i < 0 || i >= s_n) return;
-    PlayRow& r = s_rows[i];
-    const String what = r.folder ? rowId(r.xml) : sonos.extractXML(r.xml, "upnp:albumArtURI");
-    r.cover = tileCoverWant(what.c_str(), r.folder);
-}
+static bool moving(void) { return s_scroll_ms && millis() - s_scroll_ms < 150; }
+static Slot& slotOf(int row) { return s_slot[row % PL_POOL]; }
 
 // Pictures that have arrived for the tiles near the view.
 static void coversTick(void) {
-    for (int i = s_first - PL_AHEAD; i < s_first + PL_VIEW + PL_AHEAD; i++) {
-        if (i < 0 || i >= s_n || s_rows[i].cover < 0) continue;
-        PlayRow& r = s_rows[i];
-        const lv_image_dsc_t* d = tileCoverGet(r.cover);
+    for (Slot& t : s_slot) {
+        if (t.row < 0 || t.want < 0) continue;
+        const lv_image_dsc_t* d = tileCoverGet(t.want);
         if (!d) continue;
-        r.cover = -1;
-        if (!r.img) {
-            r.img = lv_image_create(lv_obj_get_child(r.tile, 0));
-            lv_obj_remove_flag(r.img, LV_OBJ_FLAG_CLICKABLE);
-        }
+        t.shown = t.want;
+        t.want  = -1;
         lv_image_cache_drop(d);   // the entry may have held another picture
-        lv_image_set_src(r.img, d);
-        lv_obj_center(r.img);
-        lv_obj_set_hidden(r.img, false);
+        lv_image_set_src(t.img, d);
+        lv_obj_set_hidden(t.img, false);
+        // Nothing left to draw under the picture.
+        lv_obj_set_hidden(t.letter, true);
+        lv_obj_set_style_bg_opa(t.place, LV_OPA_TRANSP, LV_PART_MAIN);
     }
 }
 
-// The view moved: let go of pictures that left, ask for those in reach. What
-// is in view goes first, then what a swipe on would show, then back.
+static void coverHide(Slot& t) {
+    t.want = t.shown = -1;
+    if (lv_obj_is_hidden(t.img)) return;
+    lv_obj_set_hidden(t.img, true);
+    lv_obj_set_hidden(t.letter, false);
+    lv_obj_set_style_bg_opa(t.place, LV_OPA_30, LV_PART_MAIN);
+}
+
+static void slotFill(Slot& t, int row) {
+    const PlayRow& r = s_rows[row];
+    coverHide(t);
+    t.row = row;
+    const char* s = r.title;
+    size_t n = strlen(s);
+    if (!r.folder) n = audio_play::withoutExtension(s, n);
+    audio_play::Title p = { -1, s, n };
+    if (s_in_series) p = audio_play::splitTitle(s, n);
+
+    lv_obj_set_x(t.tile, SX(PL_PITCH) * row);
+    lv_obj_set_style_bg_color(t.tile, lv_color_hex(PL_HEX_TILES[audio_play::colourIndex(s, n, PL_COLOURS)]),
+                              LV_PART_MAIN);
+    char letter[5];
+    audio_play::firstLetter(p.name, p.len, letter);
+    lv_label_set_text(t.letter, letter);
+    lv_label_set_text_fmt(t.name, "%.*s", (int)p.len, p.name);
+    lv_obj_set_hidden(t.badge, p.number < 0);
+    if (p.number >= 0) lv_label_set_text_fmt(t.num, "%d", p.number);
+    lv_obj_set_hidden(t.tile, false);
+}
+
+static void coverWant(int row) {
+    if (row < 0 || row >= s_n) return;
+    Slot& t = slotOf(row);
+    const int h = tileCoverWant(s_rows[row].cover, s_rows[row].folder);
+    if (h != t.shown) t.want = h;
+}
+
+// The view moved to s_first: give the tiles that fell behind to the rows coming
+// up, let go of pictures out of reach and ask for those in it. What is in view
+// goes first, then what a swipe on would show, then back.
 static void viewMoved(void) {
-    for (int i = 0; i < s_n; i++) {
-        if (inReach(i)) continue;
-        s_rows[i].cover = -1;
-        if (s_rows[i].img) lv_obj_set_hidden(s_rows[i].img, true);
+    for (int row = s_first - PL_SIDE; row < s_first + PL_VIEW + PL_SIDE; row++) {
+        if (row < 0 || row >= s_n) continue;
+        Slot& t = slotOf(row);
+        if (t.row != row) slotFill(t, row);
+        else if (row < s_first - PL_AHEAD || row >= s_first + PL_VIEW + PL_AHEAD) coverHide(t);
     }
     tileCoversNewPage();
     for (int k = 0; k < PL_VIEW + PL_AHEAD; k++) coverWant(s_first + k);
@@ -291,75 +353,38 @@ static void viewMoved(void) {
     coversTick();
 }
 
-static void tileAdd(int i) {
-    PlayRow& r = s_rows[i];
-    const String title = rowTitle(r.xml);
-    const char* s = title.c_str();
-    size_t n = title.length();
-    if (!r.folder) n = audio_play::withoutExtension(s, n);
-    audio_play::Title t = { -1, s, n };
-    if (s_in_series) t = audio_play::splitTitle(s, n);
+static char* psDup(const char* s, size_t n) {
+    char* p = (char*)heap_caps_malloc(n + 1, MALLOC_CAP_SPIRAM);
+    if (!p) return nullptr;
+    memcpy(p, s, n);
+    p[n] = '\0';
+    return p;
+}
 
-    const uint32_t hex = PL_HEX_TILES[audio_play::colourIndex(s, n, PL_COLOURS)];
-    lv_obj_t* b = auraTap(s_body, i * PL_PITCH, 0, PL_TILE_W, PL_TILE_H, AU_FILL_NONE, 24, tileClick,
-                          (void*)(intptr_t)i);
-    lv_obj_set_style_bg_color(b, lv_color_hex(hex), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-    // Pressed dims the tile's own colour instead of turning it grey.
-    lv_obj_remove_style(b, &aura_st_pressed, (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_set_style_opa(b, LV_OPA_70, (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
-    r.tile = b;
-
-    // Child 0: the picture's place, with a letter until (or unless) one arrives.
-    lv_obj_t* place = auraBox(b, -1, -1, -1, -1, AU_FILL_BG, 0);
-    lv_obj_set_size(place, TILE_COVER_PX, TILE_COVER_PX);
-    lv_obj_align(place, LV_ALIGN_TOP_MID, 0, SY(PL_COVER_Y));
-    lv_obj_set_style_bg_opa(place, LV_OPA_30, LV_PART_MAIN);
-    char letter[5];
-    audio_play::firstLetter(t.name, t.len, letter);
-    lv_obj_center(auraLabel(place, &font_text_48, AU_TEXT, letter, 0));
-
-    const String name = String(s).substring(t.name - s, (t.name - s) + t.len);
-    lv_obj_t* l = auraLabel(b, &font_text_20, AU_TEXT, name.c_str(), PL_TILE_W - 24);
-    // Two lines at most, then dots.
-    lv_obj_set_height(l, 2 * lv_font_get_line_height(&font_text_20) +
-                         lv_obj_get_style_text_line_space(l, LV_PART_MAIN));
-    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, SY(PL_COVER_Y) + TILE_COVER_PX + SY(8));
-
-    // The episode number, over the picture's corner: findable without reading.
-    if (t.number >= 0) {
-        lv_obj_t* badge = auraBox(b, 8, 4, LV_SIZE_CONTENT, 48, AU_FILL_BG, 24);
-        lv_obj_set_style_min_width(badge, SY(48), LV_PART_MAIN);
-        lv_obj_set_style_pad_hor(badge, SX(12), LV_PART_MAIN);
-        lv_obj_set_flex_flow(badge, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(badge, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        char num[8];
-        snprintf(num, sizeof(num), "%d", t.number);
-        auraLabel(badge, &font_text_24, AU_TEXT, num, 0);
-    }
+static void rowFree(PlayRow& r) {
+    heap_caps_free(r.xml);
+    heap_caps_free(r.title);
+    heap_caps_free(r.cover);
+    r = {};
 }
 
 static void rowsFree(void) {
-    for (int i = 0; i < s_n; i++) heap_caps_free(s_rows[i].xml);
+    tileRowsCancel();
+    for (int i = 0; i < s_n; i++) rowFree(s_rows[i]);
     s_n = 0;
     s_first = 0;
     s_more = s_files = false;
+    s_retry_ms = 0;
+    for (Slot& t : s_slot) {
+        t.row = -1;
+        if (!t.tile) continue;
+        coverHide(t);
+        lv_obj_set_hidden(t.tile, true);
+    }
 }
 
-// Reads the next block of the open folder and adds its tiles. False when the
-// speaker did not answer.
-static bool blockLoad(void) {
-    const String& id = s_in_series ? s_series_id : s_root_id;
-    if (id.length() > PL_ID_MAX) {
-        Serial.printf("[PLAYS] Folder address too long: %s\n", id.c_str());
-        return false;
-    }
-    if (!s_rows) s_rows = (PlayRow*)heap_caps_calloc(PL_MAX, sizeof(PlayRow), MALLOC_CAP_SPIRAM);
-    if (!s_rows) return false;
-    const String didl = sonos.browseContent(id.c_str(), s_n, PL_BLOCK);
-    if (!didl.length()) return false;
-
+// Adds a Browse answer's rows to the list.
+static void rowsAdd(const String& didl) {
     int got = 0, pos = 0;
     while (s_n < PL_MAX) {
         const int c = didl.indexOf("<container", pos);
@@ -371,43 +396,113 @@ static bool blockLoad(void) {
         const int to = didl.indexOf(tail, from);
         if (to < 0) break;
         pos = to + strlen(tail);
-        char* xml = (char*)heap_caps_malloc(pos - from + 1, MALLOC_CAP_SPIRAM);
-        if (!xml) break;
-        memcpy(xml, didl.c_str() + from, pos - from);
-        xml[pos - from] = '\0';
-        s_rows[s_n] = { xml, folder, -1, nullptr, nullptr };
+        const String xml   = didl.substring(from, pos);
+        const String title = rowTitle(xml);
+        const String cover = folder ? rowId(xml) : sonos.extractXML(xml, "upnp:albumArtURI");
+        PlayRow r = { psDup(xml.c_str(), xml.length()), psDup(title.c_str(), title.length()),
+                      psDup(cover.c_str(), cover.length()), folder };
+        if (!r.xml || !r.title || !r.cover) {
+            rowFree(r);
+            break;
+        }
         if (!folder) s_files = true;
-        tileAdd(s_n++);
+        s_rows[s_n++] = r;
         got++;
     }
     s_more = got == PL_BLOCK && s_n < PL_MAX;
-    Serial.printf("[PLAYS] %s: +%d, %d tiles\n", id.c_str(), got, s_n);
+    if (s_n) lv_obj_set_x(s_end, SX(PL_PITCH) * (s_n - 1));
+    Serial.printf("[PLAYS] +%d, %d rows\n", got, s_n);
+}
+
+static const String& openId(void) { return s_in_series ? s_series_id : s_root_id; }
+
+// The first rows of a list, waited for: there is nothing to show without them.
+// False when the speaker did not answer.
+static bool blockLoad(void) {
+    if (openId().length() > PL_ID_MAX) {
+        Serial.printf("[PLAYS] Folder address too long: %s\n", openId().c_str());
+        return false;
+    }
+    if (!s_rows) s_rows = (PlayRow*)heap_caps_calloc(PL_MAX, sizeof(PlayRow), MALLOC_CAP_SPIRAM);
+    if (!s_rows) return false;
+    const String didl = sonos.browseContent(openId().c_str(), s_n, PL_BLOCK);
+    if (!didl.length()) return false;
+    rowsAdd(didl);
     return true;
 }
 
-static void onScroll(lv_event_t* e) {
-    if (lv_event_get_current_target(e) != s_body || !s_n) return;   // a retired list still settling
-    int first = (lv_obj_get_scroll_x(s_body) + SX(PL_PITCH) / 2) / SX(PL_PITCH);
-    if (first > s_n - 1) first = s_n - 1;
-    if (first < 0) first = 0;
-    if (first != s_first) {
-        s_first = first;
+// Every further block, in the background. Added at rest, never mid-swipe.
+static void moreTick(void) {
+    if (!s_more || moving()) return;
+    const int st = tileRowsState();
+    if (st == TILE_ROWS_READY) {
+        char* didl = tileRowsTake();
+        if (!didl) return;
+        rowsAdd(String(didl));
+        heap_caps_free(didl);
         viewMoved();
-    }
-    // At rest only: reading a block holds the screen for a moment.
-    if (lv_event_get_code(e) == LV_EVENT_SCROLL_END && s_more && s_first + 3 * PL_VIEW >= s_n) {
-        if (blockLoad()) viewMoved();
-        else s_more = false;   // what is there still works; reopening tries again
+    } else if (st != TILE_ROWS_BUSY && s_first + PL_VIEW + PL_REFILL >= s_n) {
+        if (st == TILE_ROWS_FAILED && millis() - s_retry_ms < 5000) return;
+        s_retry_ms = millis();
+        tileRowsWant(openId().c_str(), s_n, PL_BLOCK);
     }
 }
 
-static void bodyNew(void) {
-    // Async: this often runs inside a CLICKED handler of one of its tiles.
-    if (s_body) {
-        lv_obj_set_hidden(s_body, true);
-        lv_obj_delete_async(s_body);
+static void onScroll(lv_event_t* e) {
+    if (!s_n) return;
+    if (lv_event_get_code(e) == LV_EVENT_SCROLL_END) {
+        s_scroll_ms = 0;
+        tileCoversPause(false);
+        return;
     }
-    rowsFree();
+    s_scroll_ms = millis();
+    tileCoversPause(true);
+    int first = (lv_obj_get_scroll_x(s_body) + SX(PL_PITCH) / 2) / SX(PL_PITCH);
+    if (first > s_n - 1) first = s_n - 1;
+    if (first < 0) first = 0;
+    if (first == s_first) return;
+    s_first = first;
+    viewMoved();
+}
+
+static void slotBuild(int i) {
+    Slot& t = s_slot[i];
+    t.row = t.want = t.shown = -1;
+    t.tile = auraTap(s_body, 0, 0, PL_TILE_W, PL_TILE_H, AU_FILL_NONE, 24, tileClick, (void*)(intptr_t)i);
+    lv_obj_set_style_bg_opa(t.tile, LV_OPA_COVER, LV_PART_MAIN);
+    // Pressed dims the tile's own colour instead of turning it grey.
+    lv_obj_remove_style(t.tile, &aura_st_pressed, (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_opa(t.tile, LV_OPA_70, (lv_style_selector_t)LV_PART_MAIN | LV_STATE_PRESSED);
+
+    t.place = auraBox(t.tile, -1, -1, -1, -1, AU_FILL_BG, 0);
+    lv_obj_set_size(t.place, TILE_COVER_PX, TILE_COVER_PX);
+    lv_obj_align(t.place, LV_ALIGN_TOP_MID, 0, SY(PL_COVER_Y));
+    lv_obj_set_style_bg_opa(t.place, LV_OPA_30, LV_PART_MAIN);
+    t.letter = auraLabel(t.place, &font_text_48, AU_TEXT, "", 0);
+    lv_obj_center(t.letter);
+    t.img = lv_image_create(t.place);
+    lv_obj_remove_flag(t.img, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(t.img, TILE_COVER_PX, TILE_COVER_PX);
+    lv_obj_set_hidden(t.img, true);
+
+    t.name = auraLabel(t.tile, &font_text_20, AU_TEXT, "", PL_TILE_W - 24);
+    // Two lines at most, then dots.
+    lv_obj_set_height(t.name, 2 * lv_font_get_line_height(&font_text_20) +
+                              lv_obj_get_style_text_line_space(t.name, LV_PART_MAIN));
+    lv_obj_set_style_text_align(t.name, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    lv_obj_align(t.name, LV_ALIGN_TOP_MID, 0, SY(PL_COVER_Y) + TILE_COVER_PX + SY(8));
+
+    // Over the picture's corner: an episode can be found without reading.
+    t.badge = auraBox(t.tile, 8, 4, LV_SIZE_CONTENT, 48, AU_FILL_BG, 24);
+    lv_obj_set_style_min_width(t.badge, SY(48), LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(t.badge, SX(12), LV_PART_MAIN);
+    lv_obj_set_flex_flow(t.badge, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(t.badge, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    t.num = auraLabel(t.badge, &font_text_24, AU_TEXT, "", 0);
+    lv_obj_set_hidden(t.tile, true);
+}
+
+static void rowBuild(void) {
     s_body = auraBox(s_scr, 0, PL_BODY_Y, 800, PL_BODY_H, AU_FILL_NONE, 0);
     lv_obj_set_style_pad_hor(s_body, SX(PL_MARGIN), LV_PART_MAIN);
     lv_obj_add_flag(s_body, LV_OBJ_FLAG_SCROLLABLE);
@@ -420,26 +515,43 @@ static void bodyNew(void) {
     lv_obj_set_style_pad_hor(s_body, SX(PL_MARGIN), LV_PART_SCROLLBAR);
     lv_obj_add_event_cb(s_body, onScroll, LV_EVENT_SCROLL, NULL);
     lv_obj_add_event_cb(s_body, onScroll, LV_EVENT_SCROLL_END, NULL);
+
+    s_end = auraBox(s_body, 0, 0, PL_TILE_W, 1, AU_FILL_NONE, 0);
+    lv_obj_remove_flag(s_end, LV_OBJ_FLAG_SNAPPABLE);
+    for (int i = 0; i < PL_POOL; i++) slotBuild(i);
 }
 
 static void retryClick(lv_event_t*) { listShow(0); }
 
+static void messageClear(void) {
+    // Async: this can run inside the CLICKED handler of its own button.
+    if (s_msg) {
+        lv_obj_set_hidden(s_msg, true);
+        lv_obj_delete_async(s_msg);
+        s_msg = nullptr;
+    }
+}
+
 static void message(const char* title, const char* why, bool retry) {
-    lv_obj_t* t = auraLabel(s_body, &font_text_24, AU_TEXT, title, 0);
+    messageClear();
+    s_msg = auraBox(s_scr, 0, PL_BODY_Y, 800, PL_BODY_H, AU_FILL_NONE, 0);
+    lv_obj_t* t = auraLabel(s_msg, &font_text_24, AU_TEXT, title, 0);
     lv_obj_align(t, LV_ALIGN_CENTER, 0, -SY(50));
-    lv_obj_t* w = auraLabel(s_body, &font_text_16, AU_TEXT2, why, 0);
+    lv_obj_t* w = auraLabel(s_msg, &font_text_16, AU_TEXT2, why, 0);
     lv_obj_align(w, LV_ALIGN_CENTER, 0, -SY(12));
     if (retry) {
-        lv_obj_t* b = auraIconBtn(s_body, -1, -1, 64, AU_FILL_ACCENT, &font_aura_32, AU_ON_ACCENT,
+        lv_obj_t* b = auraIconBtn(s_msg, -1, -1, 64, AU_FILL_ACCENT, &font_aura_32, AU_ON_ACCENT,
                                   AU_IC_REFRESH, retryClick, NULL);
         lv_obj_align(b, LV_ALIGN_CENTER, 0, SY(50));
     }
 }
 
-// The series, or the open series' episodes, with tile `first` at the left.
+// The series, or the open series' episodes, with row `first` at the left.
 static void listShow(int first) {
     if (!s_scr) return;
-    bodyNew();
+    messageClear();
+    rowsFree();
+    lv_obj_set_hidden(s_body, true);
     setText(s_title, s_in_series ? s_series_name.c_str() : tr("Audio plays"));
     lv_obj_set_hidden(s_all, true);
     if (!sonos.getCurrentDevice()) {
@@ -451,17 +563,16 @@ static void listShow(int first) {
     lv_refr_now(NULL);
 
     bool ok = blockLoad();
-    while (ok && s_more && s_n < first + 3 * PL_VIEW) ok = blockLoad();
+    while (ok && s_more && s_n < first + PL_VIEW) ok = blockLoad();
     setText(s_status, "");
     if (!s_n) {
         if (ok) message(tr("No items found"), tr("This folder is empty."), false);
         else message(tr("Could not load"), tr("The speaker did not answer. Try again in a moment."), true);
         return;
     }
-    if (first > 0) {
-        lv_obj_update_layout(s_body);
-        lv_obj_scroll_to_x(s_body, first * SX(PL_PITCH), LV_ANIM_OFF);   // bounded by LVGL
-    }
+    lv_obj_set_hidden(s_body, false);
+    lv_obj_update_layout(s_body);
+    lv_obj_scroll_to_x(s_body, first * SX(PL_PITCH), LV_ANIM_OFF);   // bounded by LVGL; onScroll() follows
     lv_obj_set_hidden(s_all, !(s_in_series && s_files));
     viewMoved();
 }
@@ -487,8 +598,14 @@ static void barWrite(void) {
 
 static void barTick(lv_timer_t*) {
     if (lv_screen_active() != s_scr) return;
+    if (moving()) return;
+    tileCoversPause(false);   // also after a scroll that ended without saying so
     barWrite();
     coversTick();
+    moreTick();
+    // A flash write holds up everything for a moment: not under a finger, and
+    // not while a cover is coming in.
+    if (!ota_in_progress && !art_download_in_progress && lv_display_get_inactive_time(NULL) > 600) tileStoreTick();
 }
 
 static void onPlay(lv_event_t* e) { if (sonos.getCurrentDevice() && !wakeSwallow()) ev_play(e); }
@@ -519,6 +636,7 @@ static void unloaded(lv_event_t*) {
         lv_timer_delete(s_timer);
         s_timer = nullptr;
     }
+    tileCoversPause(false);
     tileCoversNewPage();   // stop fetching for a screen nobody sees
     rowsFree();
 }
@@ -538,6 +656,8 @@ static void build(void) {
     lv_obj_set_style_pad_column(s_all, SX(8), LV_PART_MAIN);
     auraIcon(s_all, &font_aura_24, AU_ON_ACCENT, AU_IC_PLAY);
     auraLabel(s_all, &font_text_16, AU_ON_ACCENT, tr("Play all"), 0);
+
+    rowBuild();
 
     lv_obj_t* bar = auraBox(s_scr, 16, PL_BAR_Y, 768, PL_BAR_H, AU_FILL_SURFACE, 24);
     s_now = auraLabel(bar, &font_text_20, AU_TEXT, "", 330);
@@ -561,6 +681,7 @@ static void build(void) {
 
 void auraOpenPlays(void) {
     if (!auraPlaysOn()) return;
+    tileStoreOpen(wifiPrefs.getUInt(NVS_KEY_PLAYS_COV, 0));
     if (!s_scr) build();   // on first use; a panel without a folder never pays for it
     if (lv_screen_active() == s_scr) return;
     s_in_series = false;

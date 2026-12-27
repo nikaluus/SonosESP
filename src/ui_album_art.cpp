@@ -16,6 +16,7 @@
 #include "clock_screen.h"   // clock_state - see requestAlbumArt()
 #include "dev_tools.h"      // devTraceArt*, DEV_TRACE: memory trace, dev-tools builds only
 #include "tile_covers.h"    // small covers for the audio plays screen
+#include "tile_store.h"     // and where they are kept across restarts
 #include "art_url.h"        // a service the speaker has no covers for; which redirects to follow
 #include <lwip/sockets.h>   // lwip_setsockopt / SO_RCVBUF
 #include <lwip/netdb.h>     // getaddrinfo / freeaddrinfo (for artPreConnectHTTP)
@@ -1110,6 +1111,7 @@ typedef struct {
     uint8_t        tries;
     uint32_t       page;    // the page that last asked for it
     uint32_t       seq;     // when it was asked for: the order of fetching
+    uint64_t       key;     // its name in the flash store
     lv_image_dsc_t dsc;     // data: this entry's own pixels, allocated once
 } TileCover;
 
@@ -1143,6 +1145,7 @@ int tileCoverWant(const char* what, bool folder) {
                 tc[at].folder = folder;
                 tc[at].state  = TC_WANTED;
                 tc[at].tries  = 0;
+                tc[at].key    = tileStoreKey(what, folder);
             }
         } else if (tc[at].state == TC_FAILED) {
             tc[at].state = TC_WANTED;
@@ -1155,6 +1158,76 @@ int tileCoverWant(const char* what, bool folder) {
     }
     xSemaphoreGive(art_mutex);
     return at;
+}
+
+void tileCoversForget(void) {
+    if (!tc || !xSemaphoreTake(art_mutex, pdMS_TO_TICKS(500))) return;
+    for (int i = 0; i < TC_MAX; i++) tc[i].state = TC_FREE;   // the pixels stay with the entry
+    xSemaphoreGive(art_mutex);
+}
+
+static volatile bool tc_paused = false;
+void tileCoversPause(bool on) { tc_paused = on; }
+
+// The row request. Under art_mutex, like the covers.
+static struct {
+    char     id[TC_WHAT_LEN];
+    int      start, count;
+    int      state;
+    uint32_t gen;      // moves with every request and cancel: tells a late answer
+    char*    didl;
+} tr_req = {};
+
+static void tileRowsSet(const char* id, int start, int count, int state) {
+    if (!xSemaphoreTake(art_mutex, pdMS_TO_TICKS(100))) return;
+    if (tr_req.didl) heap_caps_free(tr_req.didl);
+    tr_req.didl = nullptr;
+    strlcpy(tr_req.id, id, sizeof(tr_req.id));
+    tr_req.start = start;
+    tr_req.count = count;
+    tr_req.state = state;
+    tr_req.gen++;
+    xSemaphoreGive(art_mutex);
+}
+void tileRowsWant(const char* id, int start, int count) { tileRowsSet(id, start, count, TILE_ROWS_BUSY); }
+void tileRowsCancel(void) { tileRowsSet("", 0, 0, TILE_ROWS_IDLE); }
+int  tileRowsState(void) { return tr_req.state; }
+
+char* tileRowsTake(void) {
+    char* p = nullptr;
+    if (xSemaphoreTake(art_mutex, pdMS_TO_TICKS(10))) {
+        if (tr_req.state == TILE_ROWS_READY) {
+            p = tr_req.didl;
+            tr_req.didl  = nullptr;
+            tr_req.state = TILE_ROWS_IDLE;
+        }
+        xSemaphoreGive(art_mutex);
+    }
+    return p;
+}
+
+// Art task: answers the row request, if there is one.
+static void tileRowsStep(void) {
+    if (tr_req.state != TILE_ROWS_BUSY || ota_in_progress || WiFi.status() != WL_CONNECTED) return;
+    static char id[TC_WHAT_LEN];
+    if (!xSemaphoreTake(art_mutex, pdMS_TO_TICKS(10))) return;
+    strlcpy(id, tr_req.id, sizeof(id));
+    const int start = tr_req.start, count = tr_req.count;
+    const uint32_t gen = tr_req.gen;
+    xSemaphoreGive(art_mutex);
+
+    const String didl = sonos.browseContent(id, start, count);
+    char* copy = didl.length() ? (char*)heap_caps_malloc(didl.length() + 1, MALLOC_CAP_SPIRAM) : nullptr;
+    if (copy) memcpy(copy, didl.c_str(), didl.length() + 1);
+    if (xSemaphoreTake(art_mutex, portMAX_DELAY)) {   // held for moments only
+        if (tr_req.gen == gen) {
+            tr_req.didl  = copy;
+            tr_req.state = copy ? TILE_ROWS_READY : TILE_ROWS_FAILED;
+            copy = nullptr;
+        }
+        xSemaphoreGive(art_mutex);
+    }
+    if (copy) heap_caps_free(copy);
 }
 
 const lv_image_dsc_t* tileCoverGet(int h) {
@@ -1285,11 +1358,108 @@ static uint8_t tileDownload(const char* url, uint8_t* buf, size_t* got) {
     return result;
 }
 
+// Puts a finished cover, or why there is none, into entry `at`. Takes pixels.
+static void tileCommit(int at, const char* what, bool folder, uint8_t state, uint16_t* pixels) {
+    const int px = TILE_COVER_PX;
+    // The entry may have been given to another tile meanwhile: then drop this.
+    if (xSemaphoreTake(art_mutex, pdMS_TO_TICKS(200))) {
+        TileCover& c = tc[at];
+        if (c.state == TC_WANTED && c.folder == folder && strcmp(c.what, what) == 0) {
+            if (state == TC_FAILED && ++c.tries < 2) state = TC_WANTED;   // once more
+            if (state == TC_READY) {
+                if (c.dsc.data) {   // keep the entry's buffer: its address never changes
+                    memcpy((void*)c.dsc.data, pixels, (size_t)px * px * 2);
+                } else {
+                    c.dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
+                    c.dsc.header.cf     = LV_COLOR_FORMAT_RGB565;
+                    c.dsc.header.w      = px;
+                    c.dsc.header.h      = px;
+                    c.dsc.header.stride = px * 2;
+                    c.dsc.data_size     = px * px * 2;
+                    c.dsc.data          = (const uint8_t*)pixels;
+                    pixels = nullptr;   // the entry owns it now
+                }
+            }
+            c.state = state;
+        }
+        xSemaphoreGive(art_mutex);
+    }
+    if (pixels) heap_caps_free(pixels);
+}
+
+// Art task: shows wanted covers that are in flash. No radio is involved, so
+// this waits for none of the pauses a download needs. While tiles move, one a
+// pass; at rest, all of them.
+static void tileStoredStep(uint8_t* buf) {
+    static char what[TC_WHAT_LEN];
+    const int px = TILE_COVER_PX, side = tileStoreSide(px);
+    if (!tc || !buf) return;
+    for (int done = 0; done < (tc_paused ? 1 : TC_MAX); done++) {
+        int at = -1;
+        bool folder = false;
+        uint64_t key = 0;
+        if (!xSemaphoreTake(art_mutex, pdMS_TO_TICKS(10))) return;
+        for (int i = 0; i < TC_MAX; i++)
+            if (tc[i].state == TC_WANTED && tc[i].page == tc_page && (at < 0 || tc[i].seq < tc[at].seq) &&
+                tileStoreHas(tc[i].key, px)) at = i;
+        if (at >= 0) {
+            strlcpy(what, tc[at].what, sizeof(what));
+            folder = tc[at].folder;
+            key    = tc[at].key;
+        }
+        xSemaphoreGive(art_mutex);
+        if (at < 0) return;
+
+        const size_t n = tileStoreGet(key, buf, MAX_ART_SIZE);
+        if (!n) continue;   // damaged: no longer in the store, so the next pass fetches it
+        const DecodeResult d = decodeToRGB565(buf, n, true, false);
+        uint16_t* pixels = nullptr;
+        if (d.ok && d.w == side && d.h == side)
+            pixels = (uint16_t*)heap_caps_malloc((size_t)px * px * 2, MALLOC_CAP_SPIRAM);
+        if (pixels)
+            for (int y = 0; y < px; y++) memcpy(pixels + (size_t)y * px, d.pixels + (size_t)y * d.stride, px * 2);
+        if (d.ok) heap_caps_free(d.pixels);
+        if (!pixels) return;   // no memory just now
+        tileCommit(at, what, folder, TC_READY, pixels);
+    }
+}
+
+// Keeps a freshly fetched cover in flash. It is decoded once more first and
+// compared: a stored cover is never fetched again, so a bad one would stay.
+static void tileKeep(uint64_t key, const uint16_t* pixels, int px, uint8_t* buf) {
+    static bool swap = false;   // the byte order the encoder wants, settled by the first cover
+    for (int tries = 0; tries < 2; tries++) {
+        const uint8_t* jpeg = nullptr;
+        size_t n = 0;
+        uint8_t* slot = tileStoreEncode(key, pixels, px, swap, &jpeg, &n);
+        if (!slot) return;
+        memcpy(buf, jpeg, n);   // the decoder edits its input
+        const DecodeResult d = decodeToRGB565(buf, n, true, false);
+        uint32_t off = 0, count = 0;
+        if (d.ok && d.w == tileStoreSide(px) && d.h == d.w) {
+            for (int y = 0; y < px; y += 3)
+                for (int x = 0; x < px; x += 3) {
+                    const uint16_t a = pixels[(size_t)y * px + x], b = d.pixels[(size_t)y * d.stride + x];
+                    off += abs((a >> 11) - (b >> 11)) + abs(((a >> 6) & 0x1F) - ((b >> 6) & 0x1F)) + abs((a & 0x1F) - (b & 0x1F));
+                    count++;
+                }
+        }
+        if (d.ok) heap_caps_free(d.pixels);
+        if (count && off < count * 9) {   // 3 of 31 steps a channel, on average
+            tileStoreQueue(slot);
+            return;
+        }
+        Serial.printf("[STORE] Encoded cover is off by %u/%u, not kept\n", (unsigned)off, (unsigned)count);
+        tileStoreDiscard(slot);
+        swap = !swap;
+    }
+}
+
 // Art task, when no player cover is pending: fetch one tile cover of the page
 // on screen. False when there was nothing to do.
 static bool tileCoverStep(uint8_t* buf) {
     static char what[TC_WHAT_LEN];
-    if (!tc || !buf || ota_in_progress || clock_photo_in_progress || WiFi.status() != WL_CONNECTED) return false;
+    if (tc_paused || !tc || !buf || ota_in_progress || clock_photo_in_progress || WiFi.status() != WL_CONNECTED) return false;
     if (last_art_download_end_ms && millis() - last_art_download_end_ms < TC_GAP_MS) return false;
 
     int at = -1;
@@ -1297,9 +1467,11 @@ static bool tileCoverStep(uint8_t* buf) {
     if (!xSemaphoreTake(art_mutex, pdMS_TO_TICKS(10))) return false;
     for (int i = 0; i < TC_MAX; i++)
         if (tc[i].state == TC_WANTED && tc[i].page == tc_page && (at < 0 || tc[i].seq < tc[at].seq)) at = i;
+    uint64_t key = 0;
     if (at >= 0) {
         strlcpy(what, tc[at].what, sizeof(what));
         folder = tc[at].folder;
+        key    = tc[at].key;
     }
     xSemaphoreGive(art_mutex);
     if (at < 0) return false;
@@ -1326,30 +1498,10 @@ static bool tileCoverStep(uint8_t* buf) {
         }
     }
 
-    // The entry may have been given to another tile meanwhile: then drop this.
-    if (xSemaphoreTake(art_mutex, pdMS_TO_TICKS(200))) {
-        TileCover& c = tc[at];
-        if (c.state == TC_WANTED && c.folder == folder && strcmp(c.what, what) == 0) {
-            if (state == TC_FAILED && ++c.tries < 2) state = TC_WANTED;   // once more
-            if (state == TC_READY) {
-                if (c.dsc.data) {   // keep the entry's buffer: its address never changes
-                    memcpy((void*)c.dsc.data, pixels, (size_t)px * px * 2);
-                } else {
-                    c.dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
-                    c.dsc.header.cf     = LV_COLOR_FORMAT_RGB565;
-                    c.dsc.header.w      = px;
-                    c.dsc.header.h      = px;
-                    c.dsc.header.stride = px * 2;
-                    c.dsc.data_size     = px * px * 2;
-                    c.dsc.data          = (const uint8_t*)pixels;
-                    pixels = nullptr;   // the entry owns it now
-                }
-            }
-            c.state = state;
-        }
-        xSemaphoreGive(art_mutex);
-    }
-    if (pixels) heap_caps_free(pixels);
+    // Before the entry takes the pixels: from then on the screen may free or reuse them.
+    if (pixels) tileKeep(key, pixels, px, buf);
+
+    tileCommit(at, what, folder, state, pixels);
     return true;
 }
 
@@ -1562,6 +1714,8 @@ void albumArtTask(void* param) {
                 millis() - last_art_download_end_ms >= SDIO_INTER_DOWNLOAD_MS) {
                 art_download_in_progress = false;  // nothing to download — polling can resume
             }
+            tileStoredStep(art_jpgbuf);
+            tileRowsStep();
             tileCoverStep(art_jpgbuf);   // idle: a cover for the audio plays screen, if one is wanted
             vTaskDelay(pdMS_TO_TICKS(ART_CHECK_INTERVAL_MS));
             continue;

@@ -5,7 +5,8 @@
  * The art task fetches them, one at a time, while it has no player cover to
  * fetch: one decoder, one set of radio and memory gates, and the player always
  * goes first. A folder has no cover of its own, so it shows that of the first
- * audio file in it. Finished covers stay in PSRAM, so turning back is instant.
+ * audio file in it. Finished covers stay in PSRAM, so turning back is instant,
+ * and in flash (tile_store.h), so each is fetched from the speaker only once.
  *
  * All calls are for the LVGL thread. Implemented in ui_album_art.cpp.
  */
@@ -25,3 +26,18 @@ void tileCoversNewPage(void);
 int tileCoverWant(const char* what, bool folder);
 // The picture once it has arrived, else nullptr. Valid until the tile leaves.
 const lv_image_dsc_t* tileCoverGet(int handle);
+
+// Drops the covers in PSRAM. Only while no tile shows one.
+void tileCoversForget(void);
+
+// While the tiles move: fetch nothing new. Decoding a cover and drawing a
+// scrolling screen compete for the same memory.
+void tileCoversPause(bool on);
+
+// The next rows of a folder, read by the art task so the screen never waits
+// for the speaker. One request at a time; a new one or a cancel drops the last.
+enum { TILE_ROWS_IDLE = 0, TILE_ROWS_BUSY, TILE_ROWS_READY, TILE_ROWS_FAILED };
+void  tileRowsWant(const char* id, int start, int count);
+void  tileRowsCancel(void);
+int   tileRowsState(void);
+char* tileRowsTake(void);   // the DIDL when READY, else nullptr; heap_caps_free() it
