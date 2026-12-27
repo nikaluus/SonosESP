@@ -1,5 +1,17 @@
 [
   {
+    "version": null,
+    "date": "",
+    "title": "Audio plays for children",
+    "items": [
+      {
+        "tag": "new",
+        "lead": "Audio plays for children.",
+        "text": "Choose a folder in Settings → System → Audio play folder, and the Library gets an Audio plays tile. Series and episodes show as large covers, three at a time, to swipe through; one tap plays the whole episode."
+      }
+    ]
+  },
+  {
     "version": "2.7.0",
     "date": "2026-12-26",
     "title": "The panel in your language, and covers for Telmore Musik",

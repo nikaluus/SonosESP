@@ -77,6 +77,7 @@ bool auraDevNavCommand(const char* cmd) {
     else if (!strcmp(a, "queue"))   { toPlayer(); auraShowQueue(); }
     else if (!strcmp(a, "sleep"))   { toPlayer(); auraShowSleep(); }
     else if (!strcmp(a, "library")) { toPlayer(); auraOpenLibrary(); }
+    else if (!strcmp(a, "plays"))   { toPlayer(); auraOpenPlays(); }
     else if (!strcmp(a, "update"))  { toPlayer(); auraOpenUpdate(); }
     else if (!strncmp(a, "set ", 4)) {
         int s = atoi(a + 4);

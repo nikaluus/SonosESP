@@ -704,8 +704,9 @@ void SonosController::playQueueItem(int index) {
 }
 
 String SonosController::browseContent(const char* objectID, int startIndex, int count) {
-    // Use static buffer to avoid String concatenation
-    static char args[512];
+    // On the stack, not static: the art task browses too (tile covers), and a
+    // shared buffer would let it swap the folder under the Library's request.
+    char args[512];
     snprintf(args, sizeof(args),
         "<ObjectID>%s</ObjectID>"
         "<BrowseFlag>BrowseDirectChildren</BrowseFlag>"

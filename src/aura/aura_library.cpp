@@ -76,7 +76,8 @@
 // Back surfaces one level higher than expected, which beats a dead tap.
 #define LIB_STACK_MAX   8
 #define LIB_TILES_MAX   12
-#define LIB_TILE_LINEIN (-2)       // user_data marker for the synthetic tile
+#define LIB_TILE_LINEIN (-2)       // user_data markers for the synthetic tiles
+#define LIB_TILE_PLAYS  (-3)
 // Pinned favourites: id and name only. What one plays (~2 KB of DIDL) is
 // looked up on the speaker at tap time; NVS is 20 KB in all.
 #define LIB_PINS_MAX     6
@@ -1251,6 +1252,10 @@ static bool tilesFetch(void) {
 static void tileClick(lv_event_t* e) {
     const int idx = (int)(intptr_t)lv_event_get_user_data(e);
 
+    if (idx == LIB_TILE_PLAYS) {
+        auraOpenPlays();
+        return;
+    }
     if (idx == LIB_TILE_LINEIN) {
         // Not in the browse tree at all ("AI:" returns nothing on S2): the
         // transport is pointed straight at x-rincon-stream:<rincon>.
@@ -1362,6 +1367,8 @@ static void tilesShow(bool fetched_ok) {
 
     lib_grid_y = pinTilesAdd(grid);
     int slot = 0;
+    // First, where a child finds it. Only once a folder is chosen in Settings.
+    if (auraPlaysOn()) tileAdd(grid, slot++, tr("Audio plays"), AU_IC_STAR, tr("Stories for children"), LIB_TILE_PLAYS);
     for (int i = 0; i < lib_tile_n; i++) {
         if (lib_tiles[i].src < 0) continue;
         const LibSource& s = LIB_SOURCES[lib_tiles[i].src];

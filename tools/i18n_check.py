@@ -143,9 +143,9 @@ ADV = {}
 # Places outside the settings rows with a fixed width: (English, px, room, what).
 FIXED = [(k, 14, 208, 'Library tile') for k in (
     'Saved stations and playlists', 'Playlists saved in Sonos', 'Stations and shows', 'Artists, albums, tracks',
-    'Shared network folders', 'Play what is plugged in', 'Browse this source')]
+    'Shared network folders', 'Play what is plugged in', 'Browse this source', 'Stories for children')]
 FIXED += [(k, 20, 208, 'Library tile') for k in (
-    'Favorites', 'Sonos Playlists', 'Internet Radio', 'Music Library', 'Music Shares', 'Line-In')]
+    'Favorites', 'Sonos Playlists', 'Internet Radio', 'Music Library', 'Music Shares', 'Line-In', 'Audio plays')]
 FIXED += [(k, 12, 156, 'theme tile') for k in ('Colour from the cover', 'The cover fills the room', 'Warm and flat')]
 FIXED += [('Scan', 16, 76, 'scan button'), ('Scanning', 16, 76, 'scan button'), ('Change', 14, 90, 'button'),
           ('Check now', 14, 108, 'button'), ('Install update', 16, 180, 'button'), ('Later', 16, 84, 'button'),

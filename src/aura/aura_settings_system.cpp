@@ -735,6 +735,7 @@ void asBuildSystem(void) {
     scr_ota = s_scr;
     lv_obj_t* list = asList(s_scr);
     buildSoftwareCard(list);
+    asBuildPlaysCard(list);
     buildPanelCard(list);
     buildOverlay(s_scr);
 

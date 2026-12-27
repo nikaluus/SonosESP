@@ -380,6 +380,16 @@
     "Stops %s + %d": "Stopper %s + %d",
     "Stops %s": "Stopper %s"
   },
+  "Audio plays": {
+    "Audio plays": "Hørespil",
+    "Stories for children": "Historier for børn",
+    "Play all": "Afspil alt",
+    "Audio play folder": "Mappe med hørespil",
+    "With one folder for each series": "Med en mappe til hver serie",
+    "Use this folder": "Brug denne mappe",
+    "Open a folder to choose it": "Åbn en mappe for at vælge",
+    "No folder is shared with Sonos yet": "Ingen mappe delt med Sonos"
+  },
   "Library": {
     "Library": "Bibliotek",
     "Saved stations and playlists": "Gemte stationer og lister",

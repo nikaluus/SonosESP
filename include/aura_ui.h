@@ -13,6 +13,7 @@
  *   player                 src/aura/aura_player.cpp        scr_main for the Aura theme
  *   drawers                src/aura/aura_drawers.cpp       Rooms, Queue, Sleep timer
  *   library                src/aura/aura_library.cpp       what to play (replaces Sources)
+ *   audio plays            src/aura/aura_plays.cpp         series and episodes for children
  *   clock faces            src/aura/clock_face_*.cpp       six faces on clock_kit (clock_face.h)
  *   settings               src/aura/aura_settings*.cpp     six sections + sub-pages
  */
@@ -114,6 +115,13 @@ uint32_t    auraPinsGen(void);       // changes whenever a pin is added or remov
 // tap, so paint a busy state first. nullptr = started, else a line to show.
 // A pin read to the end of Favorites and not found is unpinned (gen changes).
 const char* auraPinPlay(int i);
+
+// ── Audio plays for children (aura_plays.cpp) ───────────────────────────────
+// One folder of the shares Sonos indexes, as large tiles. LVGL thread only.
+bool        auraPlaysOn(void);           // a folder has been chosen
+const char* auraPlaysFolderName(void);   // "" when off
+void        auraPlaysSetFolder(const char* id, const char* name);   // "" = off; saved
+void        auraOpenPlays(void);         // no-op when off
 
 // ── Settings (aura_settings*.cpp) ───────────────────────────────────────────
 typedef enum {

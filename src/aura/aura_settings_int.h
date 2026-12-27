@@ -130,6 +130,7 @@ void asBuildClock(void);
 void asBuildSpeakers(void);
 void asBuildNetwork(void);
 void asBuildSystem(void);
+void asBuildPlaysCard(lv_obj_t* list);   // the audio play folder, a card in System
 
 // Small shared helpers.
 void asPos(lv_obj_t* o, int x, int y);

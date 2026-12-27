@@ -380,6 +380,16 @@
     "Stops %s + %d": "Stopt %s + %d",
     "Stops %s": "Stopt %s"
   },
+  "Audio plays": {
+    "Audio plays": "Hoorspelen",
+    "Stories for children": "Verhalen voor kinderen",
+    "Play all": "Alles afspelen",
+    "Audio play folder": "Map met hoorspelen",
+    "With one folder for each series": "Met een map per serie",
+    "Use this folder": "Deze map gebruiken",
+    "Open a folder to choose it": "Open een map om te kiezen",
+    "No folder is shared with Sonos yet": "Nog geen map in Sonos"
+  },
   "Library": {
     "Library": "Bibliotheek",
     "Saved stations and playlists": "Bewaarde zenders en lijsten",

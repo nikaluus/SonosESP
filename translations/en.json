@@ -380,6 +380,16 @@
     "Stops %s + %d": "Stops %s + %d",
     "Stops %s": "Stops %s"
   },
+  "Audio plays": {
+    "Audio plays": "Audio plays",
+    "Stories for children": "Stories for children",
+    "Play all": "Play all",
+    "Audio play folder": "Audio play folder",
+    "With one folder for each series": "With one folder for each series",
+    "Use this folder": "Use this folder",
+    "Open a folder to choose it": "Open a folder to choose it",
+    "No folder is shared with Sonos yet": "No folder is shared with Sonos yet"
+  },
   "Library": {
     "Library": "Library",
     "Saved stations and playlists": "Saved stations and playlists",

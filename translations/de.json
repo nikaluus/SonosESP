@@ -380,6 +380,16 @@
     "Stops %s + %d": "Stoppt %s + %d",
     "Stops %s": "Stoppt %s"
   },
+  "Audio plays": {
+    "Audio plays": "Hörspiele",
+    "Stories for children": "Geschichten für Kinder",
+    "Play all": "Alles abspielen",
+    "Audio play folder": "Hörspiel-Ordner",
+    "With one folder for each series": "Mit einem Ordner pro Serie",
+    "Use this folder": "Diesen Ordner verwenden",
+    "Open a folder to choose it": "Zum Auswählen Ordner öffnen",
+    "No folder is shared with Sonos yet": "Noch kein Ordner in Sonos"
+  },
   "Library": {
     "Library": "Bibliothek",
     "Saved stations and playlists": "Sender und Playlists",
