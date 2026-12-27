@@ -388,7 +388,18 @@
     "With one folder for each series": "Med en mappe til hver serie",
     "Use this folder": "Brug denne mappe",
     "Open a folder to choose it": "Åbn en mappe for at vælge",
-    "No folder is shared with Sonos yet": "Ingen mappe delt med Sonos"
+    "No folder is shared with Sonos yet": "Ingen mappe delt med Sonos",
+    "Child mode": "Børnetilstand",
+    "Only audio plays, the rest needs a PIN": "Kun hørespil, resten kræver PIN",
+    "Choose a folder first": "Vælg først en mappe",
+    "For parents": "For forældre",
+    "Enter the PIN": "Indtast PIN",
+    "New PIN": "Ny PIN",
+    "Repeat the PIN": "Gentag PIN",
+    "Four digits": "Fire cifre",
+    "Not the same. Start again": "Ikke ens. Start forfra",
+    "Wrong PIN": "Forkert PIN",
+    "Too many tries. Wait %d s": "For mange forsøg. Vent %d s"
   },
   "Library": {
     "Library": "Bibliotek",

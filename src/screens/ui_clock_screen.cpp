@@ -1241,8 +1241,8 @@ void exitClockScreen() {
         createArtTask();  // PSRAM stack — frees 20KB internal SRAM for SDIO/WiFi DMA
     }
 
-    // Transition back to main screen
-    lv_screen_load_anim(scr_main, LV_SCR_LOAD_ANIM_FADE_IN, 300, 0, false);
+    // Transition back to the player, or in child mode to the audio plays
+    lv_screen_load_anim(auraHome(), LV_SCR_LOAD_ANIM_FADE_IN, 300, 0, false);
 }
 
 // Starts CLOCK_ENTERING: asks lyrics to stop. The art task keeps running, photo
@@ -1415,8 +1415,9 @@ void checkClockTrigger() {
             // Only from the player. Leaving the clock always loads the player,
             // so coming up over Settings, the Library or an open drawer would
             // throw away the page (or a half-typed password). The old Home
-            // screen clock had this rule; every mode has it now.
-            if (!dev_force && (!scr_main || lv_screen_active() != scr_main || auraDrawerOpen())) return;
+            // screen clock had this rule; every mode has it now. A locked child
+            // mode panel has the audio plays in the player's place.
+            if (!dev_force && (!auraAtHome() || auraDrawerOpen())) return;
 
             const uint32_t after_ms = (uint32_t)clock_timeout_min * 60000UL;
 

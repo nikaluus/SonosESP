@@ -388,7 +388,18 @@
     "With one folder for each series": "Met een map per serie",
     "Use this folder": "Deze map gebruiken",
     "Open a folder to choose it": "Open een map om te kiezen",
-    "No folder is shared with Sonos yet": "Nog geen map in Sonos"
+    "No folder is shared with Sonos yet": "Nog geen map in Sonos",
+    "Child mode": "Kindermodus",
+    "Only audio plays, the rest needs a PIN": "Alleen hoorspelen, de rest met pincode",
+    "Choose a folder first": "Kies eerst een map",
+    "For parents": "Voor ouders",
+    "Enter the PIN": "Voer de pincode in",
+    "New PIN": "Nieuwe pincode",
+    "Repeat the PIN": "Herhaal de pincode",
+    "Four digits": "Vier cijfers",
+    "Not the same. Start again": "Niet gelijk. Begin opnieuw",
+    "Wrong PIN": "Verkeerde pincode",
+    "Too many tries. Wait %d s": "Te veel pogingen. Wacht %d s"
   },
   "Library": {
     "Library": "Bibliotheek",

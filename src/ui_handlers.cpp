@@ -1662,7 +1662,8 @@ void otaBackgroundCheckTick() {
     // ignored or tapped. Those two paths leave the dedupe set on purpose.
     static bool toast_owed = false;
     if (toast_pending) { toast_pending = false; toast_owed = true; }
-    if (toast_owed && clock_state == CLOCK_IDLE &&
+    // Not on a locked child mode panel either: it waits for a parent.
+    if (toast_owed && clock_state == CLOCK_IDLE && !auraKidsLocked() &&
         ota_update_available && latest_version.length() > 0) {
         updateToastShow(latest_version.c_str());
     }

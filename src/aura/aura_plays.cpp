@@ -117,6 +117,8 @@ static int      s_vol_want = -1;               // what the volume buttons asked 
 static uint32_t s_vol_ms   = 0;                // ...and when; the poll lags behind taps
 
 static void listShow(int first);
+static lv_obj_t* s_back = nullptr;       // an arrow, or the lock of child mode
+static bool      s_no_speaker = false;   // the list waits for a speaker
 
 // ============================================================================
 // The chosen folder
@@ -276,7 +278,9 @@ static void allClick(lv_event_t*) {
 }
 
 static void backClick(lv_event_t*) {
+    if (wakeSwallow()) return;
     if (s_in_series) openRoot();
+    else if (auraKidsLocked()) auraKidsAskPin();
     else auraOpenLibrary();
 }
 
@@ -553,8 +557,10 @@ static void listShow(int first) {
     rowsFree();
     lv_obj_set_hidden(s_body, true);
     setText(s_title, s_in_series ? s_series_name.c_str() : tr("Audio plays"));
+    setText(lv_obj_get_child(s_back, 0), !s_in_series && auraKidsLocked() ? AU_IC_LOCK : AU_IC_ARROW_L);
     lv_obj_set_hidden(s_all, true);
-    if (!sonos.getCurrentDevice()) {
+    s_no_speaker = !sonos.getCurrentDevice();
+    if (s_no_speaker) {
         setText(s_status, "");
         message(tr("No speaker selected"), tr("Choose a room on the player first."), false);
         return;
@@ -599,6 +605,8 @@ static void barWrite(void) {
 static void barTick(lv_timer_t*) {
     if (lv_screen_active() != s_scr) return;
     if (moving()) return;
+    // Child mode can be here before the speaker is, right after the start.
+    if (s_no_speaker && sonos.getCurrentDevice()) listShow(0);
     tileCoversPause(false);   // also after a scroll that ended without saying so
     barWrite();
     coversTick();
@@ -643,7 +651,7 @@ static void unloaded(lv_event_t*) {
 
 static void build(void) {
     s_scr = auraScreen();
-    auraIconBtn(s_scr, 16, 10, 60, AU_FILL_SURFACE, &font_aura_32, AU_TEXT, AU_IC_ARROW_L, backClick, NULL);
+    s_back = auraIconBtn(s_scr, 16, 10, 60, AU_FILL_SURFACE, &font_aura_32, AU_TEXT, AU_IC_ARROW_L, backClick, NULL);
     s_title = auraLabel(s_scr, &font_text_32, AU_TEXT, "", 450);
     lv_obj_set_pos(s_title, SX(92), SY(21));
     s_status = auraLabel(s_scr, &font_text_16, AU_TEXT2, "", 230);
@@ -679,12 +687,20 @@ static void build(void) {
     lv_obj_add_event_cb(s_scr, unloaded, LV_EVENT_SCREEN_UNLOADED, NULL);
 }
 
-void auraOpenPlays(void) {
-    if (!auraPlaysOn()) return;
+bool auraPlaysShown(void) { return s_scr && lv_screen_active() == s_scr; }
+
+lv_obj_t* auraPlaysScreen(void) {
     tileStoreOpen(wifiPrefs.getUInt(NVS_KEY_PLAYS_COV, 0));
     if (!s_scr) build();   // on first use; a panel without a folder never pays for it
-    if (lv_screen_active() == s_scr) return;
-    s_in_series = false;
-    s_root_first = 0;
-    lv_screen_load(s_scr);
+    if (!auraPlaysShown()) {
+        s_in_series = false;
+        s_root_first = 0;
+    }
+    return s_scr;
+}
+
+void auraOpenPlays(void) {
+    if (!auraPlaysOn() || auraPlaysShown()) return;
+    auraKidsLock();   // a parent handing the panel back
+    lv_screen_load(auraPlaysScreen());
 }

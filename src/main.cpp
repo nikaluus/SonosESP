@@ -111,7 +111,7 @@ static void bootWaitHandOver(lv_timer_t* t) {
     // lands here (touch_take_wake_request() in mainAppTask).
     clock_activity_ms = millis();
     screenWake();
-    bootScreenFinish(scr_main);
+    bootScreenFinish(auraHome());
 }
 
 static void bootWaitTick(lv_timer_t* t) {
@@ -924,7 +924,7 @@ void setup() {
         // bootWaitHandOver() path. Not resetScreenTimeout(): set directly, the
         // LVGL task is not running yet.
         clock_activity_ms = millis();
-        bootScreenFinish(scr_main);   // cross-fade to the player, then free the boot screen
+        bootScreenFinish(auraHome());   // cross-fade to the player, then free the boot screen
     }
     Serial.println("Ready!");
 
@@ -1181,6 +1181,7 @@ static void mainAppTask(void* param) {
                 processUpdates();
                 checkAutoDim();
                 checkClockTrigger();
+                auraKidsTick();   // child mode: nothing but the audio plays while locked
             }
             checkWiFiReconnect();
             logHeapStatus();  // Periodic memory monitoring

@@ -76,6 +76,20 @@ listed under [Limitations](#limitations).
   and the groups check fill their own button as they go, so you can tell the
   panel is working.
 
+## Audio plays for children
+
+- **Audio plays.** Pick a folder of your music share in **Settings → System →
+  Audio play folder**, with one folder for each series inside. The Library then
+  has an **Audio plays** tile: series and episodes as large covers to swipe
+  through.
+- **Child mode.** The switch below it asks for a four-digit PIN. From then on
+  the panel starts with the audio plays and shows nothing else, apart from the
+  clock. The lock in the top left corner and the PIN lead to the rest of the
+  panel. It locks again when it restarts, when you open the audio plays, or
+  after five minutes without a touch.
+- **Forgot the PIN?** It cannot be read out. Erase the panel and set it up
+  again: [Start completely fresh](/TROUBLESHOOTING#start-completely-fresh).
+
 ## Display
 
 - **Album art.** Covers are decoded by the ESP32-P4's built-in

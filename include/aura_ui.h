@@ -14,6 +14,7 @@
  *   drawers                src/aura/aura_drawers.cpp       Rooms, Queue, Sleep timer
  *   library                src/aura/aura_library.cpp       what to play (replaces Sources)
  *   audio plays            src/aura/aura_plays.cpp         series and episodes for children
+ *   child mode             src/aura/aura_kids.cpp         the PIN, and what a locked panel shows
  *   clock faces            src/aura/clock_face_*.cpp       six faces on clock_kit (clock_face.h)
  *   settings               src/aura/aura_settings*.cpp     six sections + sub-pages
  */
@@ -121,7 +122,23 @@ const char* auraPinPlay(int i);
 bool        auraPlaysOn(void);           // a folder has been chosen
 const char* auraPlaysFolderName(void);   // "" when off
 void        auraPlaysSetFolder(const char* id, const char* name);   // "" = off; saved
-void        auraOpenPlays(void);         // no-op when off
+void        auraOpenPlays(void);         // no-op when off; locks the panel in child mode
+lv_obj_t*   auraPlaysScreen(void);       // the screen, ready to be loaded; only when on
+bool        auraPlaysShown(void);        // it is the active screen
+
+// ── Child mode (aura_kids.cpp) ──────────────────────────────────────────────
+// The audio plays as the only screen until a parent types the PIN. Needs a
+// chosen folder. LVGL thread only (setup() before that thread runs is fine).
+typedef void (*AuraKidsDone)(bool ok);
+bool        auraKidsOn(void);            // a PIN is set
+bool        auraKidsLocked(void);
+void        auraKidsLock(void);
+void        auraKidsSetPin(AuraKidsDone done);   // asks for a new PIN twice, then on
+void        auraKidsOff(void);
+void        auraKidsAskPin(void);        // the way out of a locked panel
+lv_obj_t*   auraHome(void);              // where boot and the clock lead: the player, or the audio plays
+bool        auraAtHome(void);
+void        auraKidsTick(void);          // every pass of the main loop once booted
 
 // ── Settings (aura_settings*.cpp) ───────────────────────────────────────────
 typedef enum {

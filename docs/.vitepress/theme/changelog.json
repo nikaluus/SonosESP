@@ -8,6 +8,11 @@
         "tag": "new",
         "lead": "Audio plays for children.",
         "text": "Choose a folder in Settings → System → Audio play folder, and the Library gets an Audio plays tile. Series and episodes show as large covers, three at a time, to swipe through; one tap plays the whole episode. The panel keeps each cover, so it is there at once the next time, also after a restart. Choose the folder again to load all covers anew."
+      },
+      {
+        "tag": "new",
+        "lead": "Child mode.",
+        "text": "Switch it on in Settings → System and choose a PIN. The panel then starts with the audio plays and shows nothing else; the lock in the corner and the PIN lead to everything else. It locks again after five minutes without a touch."
       }
     ]
   },

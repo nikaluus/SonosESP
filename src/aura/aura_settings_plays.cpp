@@ -13,10 +13,31 @@
 static lv_obj_t* s_value = nullptr;
 static String    s_id[FD_MAX], s_name[FD_MAX];   // the folders on offer
 static int       s_n = 0;
+static lv_obj_t* s_kids = nullptr;       // the child mode switch
+static lv_obj_t* s_kids_desc = nullptr;
 static String    s_cur_id, s_cur_name;           // the level shown; "" = the shares
 
 static void valueShow(void) {
     lv_label_set_text(s_value, auraPlaysOn() ? auraPlaysFolderName() : tr("Off"));
+}
+
+// ── child mode ──────────────────────────────────────────────────────────────
+static void kidsShow(void) {
+    lv_obj_set_state(s_kids, LV_STATE_CHECKED, auraKidsOn());
+    lv_label_set_text(s_kids_desc, tr("Only audio plays, the rest needs a PIN"));
+}
+
+static void kidsPinDone(bool) { kidsShow(); }   // given up: the switch goes back
+
+static void kidsClick(lv_event_t*) {
+    if (!lv_obj_has_state(s_kids, LV_STATE_CHECKED)) {
+        auraKidsOff();
+    } else if (auraPlaysOn()) {
+        auraKidsSetPin(kidsPinDone);
+    } else {
+        kidsShow();
+        lv_label_set_text(s_kids_desc, tr("Choose a folder first"));
+    }
 }
 
 static void listFree(void) {
@@ -41,8 +62,10 @@ static void picked(int i, void*) {
         return;
     }
     auraPlaysSetFolder(s_cur_id.c_str(), s_cur_name.c_str());
+    if (!auraPlaysOn()) auraKidsOff();   // nothing left to show a child
     listFree();
     valueShow();
+    kidsShow();
 }
 
 static void levelShow(void) {
@@ -85,5 +108,7 @@ void asBuildPlaysCard(lv_obj_t* list) {
     lv_obj_t* card = asCard(list);
     s_value = asChoice(card, tr("Audio play folder"), tr("With one folder for each series"), "", openPicker, nullptr,
                        nullptr, nullptr);
+    s_kids = asToggle(card, tr("Child mode"), tr("Only audio plays, the rest needs a PIN"), auraKidsOn(), kidsClick,
+                      &s_kids_desc);
     valueShow();
 }

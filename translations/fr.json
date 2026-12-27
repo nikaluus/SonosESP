@@ -388,7 +388,18 @@
     "With one folder for each series": "Avec un dossier par série",
     "Use this folder": "Utiliser ce dossier",
     "Open a folder to choose it": "Ouvrez un dossier",
-    "No folder is shared with Sonos yet": "Aucun dossier dans Sonos"
+    "No folder is shared with Sonos yet": "Aucun dossier dans Sonos",
+    "Child mode": "Mode enfant",
+    "Only audio plays, the rest needs a PIN": "Histoires seules, le reste avec un PIN",
+    "Choose a folder first": "Choisissez d'abord un dossier",
+    "For parents": "Pour les parents",
+    "Enter the PIN": "Saisissez le PIN",
+    "New PIN": "Nouveau PIN",
+    "Repeat the PIN": "Répétez le PIN",
+    "Four digits": "Quatre chiffres",
+    "Not the same. Start again": "Différent. Recommencez",
+    "Wrong PIN": "PIN incorrect",
+    "Too many tries. Wait %d s": "Trop d'essais. Attendez %d s"
   },
   "Library": {
     "Library": "Bibliothèque",
