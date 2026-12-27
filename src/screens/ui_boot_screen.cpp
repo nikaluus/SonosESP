@@ -199,7 +199,7 @@ void bootScreenCreate(void) {
     lv_obj_set_style_text_letter_space(a, -1, LV_PART_MAIN);
     lv_obj_set_style_text_letter_space(b, -1, LV_PART_MAIN);
 
-    lv_obj_t* tag = centredLabel(bt_body, &font_text_12, AU_TEXT3, "TOUCHSCREEN SONOS CONTROLLER", BT_TAG_Y);
+    lv_obj_t* tag = centredLabel(bt_body, &font_text_12, AU_TEXT3, "FABLE SONOS CONTROLLER", BT_TAG_Y);
     lv_obj_set_style_text_letter_space(tag, 4, LV_PART_MAIN);
 
     lv_obj_t* row = auraBox(bt_body, 0, BT_CHECKS_Y, 800, BT_CHECKS_H, AU_FILL_NONE, 0);
@@ -214,7 +214,7 @@ void bootScreenCreate(void) {
     lv_obj_set_hidden(bt_status, true);
 
     centredLabel(bt_body, &font_text_12, AU_TEXT3,
-                 FIRMWARE_VERSION " · ESP32-P4 · " PANEL_SIZE_LABEL " · 16 MB flash / 32 MB PSRAM", BT_FOOT_Y);
+                 FIRMWARE_VERSION " · ESP32-P4 · " PANEL_SIZE_LABEL " · 16 MB flash / 32 MB PSRAM · Customized", BT_FOOT_Y);
 
     lv_refr_now(NULL);
 }
